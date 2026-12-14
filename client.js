@@ -36,6 +36,21 @@ window.__ModuleLoader__.load({
         accept: '通过',
         accepting: '处理中…',
         acceptFailed: '接受失败',
+        archive: '归档',
+        delete: '删除',
+        archiveHint: '将任务标记为放弃，保留归档记录。',
+        deleteHint: '永久删除任务，不保留归档记录。此操作无法撤销。',
+        reason: '原因（选填）',
+        confirmArchive: '确认归档',
+        confirmDelete: '确认删除',
+        cancel: '取消',
+        saving: '处理中…',
+        archiveFailed: '归档失败',
+        deleteFailed: '删除失败',
+        invalid: '请检查原因和插件版本。',
+        changed: '任务状态已变更，请刷新后重试。',
+        missing: '任务已不存在，请刷新。',
+        retry: '请刷新账本并核对任务状态。',
         doing: '进行中',
         todo: '待办',
         review: '待复核',
@@ -64,6 +79,21 @@ window.__ModuleLoader__.load({
         accept: 'Accept',
         accepting: 'Accepting…',
         acceptFailed: 'Could not accept',
+        archive: 'Archive',
+        delete: 'Delete',
+        archiveHint: 'Mark this task as dropped and keep an archive record.',
+        deleteHint: 'Permanently delete this task without an archive record. This cannot be undone.',
+        reason: 'Reason (optional)',
+        confirmArchive: 'Confirm archive',
+        confirmDelete: 'Confirm delete',
+        cancel: 'Cancel',
+        saving: 'Working…',
+        archiveFailed: 'Could not archive',
+        deleteFailed: 'Could not delete',
+        invalid: 'Check the reason and plugin version.',
+        changed: 'Task status changed. Refresh before retrying.',
+        missing: 'Task no longer exists. Refresh the ledger.',
+        retry: 'Refresh the ledger and check the task status.',
         doing: 'In progress',
         todo: 'To do',
         review: 'Awaiting review',
@@ -121,7 +151,9 @@ window.__ModuleLoader__.load({
       list: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '4px' },
       item: { display: 'flex', flexDirection: 'column', gap: '1px', padding: '3px 6px', borderRadius: '6px', background: 'var(--dsw-alias-bg-layer-2)', border: '1px solid var(--dsw-alias-border-l1)' },
       itemTitle: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-      itemMeta: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' },
+      itemMeta: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '4px', overflowWrap: 'anywhere' },
+      buttons: { display: 'flex', flexWrap: 'wrap', gap: '4px', marginLeft: 'auto' },
+      reason: { minWidth: 0, padding: '4px', font: 'inherit', color: 'inherit', borderRadius: 4, background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l1)' },
       accept: { background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '999px', padding: '0 8px', font: 'inherit', fontSize: '10px', cursor: 'pointer' },
       slug: { color: 'var(--dsw-alias-label-secondary)', fontSize: '10px', fontFamily: 'var(--dsw-alias-font-mono, ui-monospace, monospace)' },
       note: { color: 'var(--dsw-alias-label-secondary)', padding: '6px 0', flexShrink: 0 },
@@ -304,7 +336,11 @@ window.__ModuleLoader__.load({
         }
       };
 
-      resource.refresh = () => {
+      resource.refresh = (afterWrite = false) => {
+        if (afterWrite && resource.inFlight) {
+          resource.controller?.abort();
+          resource.inFlight = false;
+        }
         void read();
       };
       resource.onReconnect = () => {
@@ -354,6 +390,7 @@ window.__ModuleLoader__.load({
       const resource = React.useMemo(() => getLedgerResource(sessionId), [sessionId]);
       const [, setState] = React.useState(resource.state);
       const refresh = React.useCallback(() => resource.refresh(), [resource]);
+      const afterWrite = React.useCallback(() => ledgerResources.get(resource.key)?.refresh(true), [resource]);
 
       React.useEffect(() => resource.subscribe(setState), [resource]);
 
@@ -374,10 +411,73 @@ window.__ModuleLoader__.load({
         };
       }, [resource]);
 
-      return { state: resource.state, refresh };
+      return { state: resource.state, refresh, afterWrite };
     }
 
-    function Section({ status, tasks, onAccept, pending, collapsed, onToggle, headerRef }) {
+    function TaskActions({ task, sessionId, onAccept, accepting, afterWrite }) {
+      const [action, setAction] = React.useState(null);
+      const [reason, setReason] = React.useState('');
+      const [error, setError] = React.useState(null);
+      const [saving, setSaving] = React.useState(false);
+      const busy = React.useRef(false);
+      const deleting = action === 'delete';
+      const cancel = () => {
+        setAction(null);
+        setReason('');
+        setError(null);
+      };
+      const submit = async () => {
+        if (!sessionId || !action || busy.current || accepting) return;
+        busy.current = true;
+        setSaving(true);
+        setError(null);
+        try {
+          const response = await fetch('/todo-ledger/complete', {
+            method: 'POST',
+            headers: { accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action, confirmed: true, reason: reason.trim(), taskSlug: task.slug, sessionId, expectedStatus: task.status }),
+          });
+          const result = await response.json();
+          if (!response.ok || result?.ok !== true) {
+            const kind = result?.kind;
+            setError(kind === 'stale' ? 'changed' : ['invalid', 'missing', 'absent', 'unbound'].includes(kind) ? kind : 'retry');
+            return;
+          }
+          cancel();
+          afterWrite();
+        } catch {
+          setError('retry');
+        } finally {
+          busy.current = false;
+          setSaving(false);
+        }
+      };
+      const button = (key, onClick, color = 'inherit', disabled = false) => h('button', {
+        type: 'button', onClick, disabled: disabled || saving || accepting || !sessionId,
+        style: { ...styles.accept, color, opacity: disabled || saving || accepting ? 0.6 : 1 },
+      }, translate(key));
+      if (!action) return h('span', { style: styles.buttons },
+        task.status === 'review' ? button(accepting ? 'accepting' : 'accept', () => onAccept(task.slug), TONE.accept) : null,
+        button('archive', () => setAction('archive')),
+        button('delete', () => setAction('delete'), TONE.error));
+      return h('span', { style: { display: 'flex', flexDirection: 'column', gap: 5, width: '100%', paddingBlock: 4 } },
+        h('span', { style: { color: deleting ? TONE.error : 'inherit' } }, translate(deleting ? 'deleteHint' : 'archiveHint')),
+        h('input', {
+          type: 'text', style: styles.reason, autoFocus: true, disabled: saving,
+          placeholder: translate('reason'), 'aria-label': translate('reason'), value: reason,
+          onChange: (event) => setReason(event.target.value),
+          onKeyDown: (event) => {
+            event.stopPropagation();
+            if (event.key === 'Escape' && !event.nativeEvent?.isComposing && !saving) cancel();
+            if (event.key === 'Enter') event.preventDefault();
+          },
+        }),
+        error ? h('span', { role: 'alert', style: { color: TONE.error } }, `${translate(deleting ? 'deleteFailed' : 'archiveFailed')}: ${translate(error)}`) : null,
+        h('span', { style: styles.buttons }, button('cancel', cancel),
+          button(saving ? 'saving' : deleting ? 'confirmDelete' : 'confirmArchive', submit, deleting ? TONE.error : 'inherit')));
+    }
+
+    function Section({ status, tasks, sessionId, root, afterWrite, onAccept, pending, collapsed, onToggle, headerRef }) {
       if (tasks.length === 0) return null;
       const tone = TONE[status] ?? TONE.todo;
       return h(
@@ -417,18 +517,10 @@ window.__ModuleLoader__.load({
                     'span',
                     { style: styles.itemMeta },
                     h('span', { style: styles.slug }, task.slug),
-                    status === 'review' && typeof onAccept === 'function'
-                      ? h(
-                          'button',
-                          {
-                            type: 'button',
-                            style: { ...styles.accept, color: TONE.accept, opacity: pending === true ? 0.6 : 1 },
-                            disabled: pending === true,
-                            onClick: () => onAccept(task.slug),
-                          },
-                          pending === true ? translate('accepting') : translate('accept'),
-                        )
-                      : null,
+                    h(TaskActions, {
+                      key: JSON.stringify([sessionId, root, task.slug, status]),
+                      task, sessionId, onAccept, accepting: pending[task.slug] === true, afterWrite,
+                    }),
                   ),
                 ),
               ),
@@ -444,7 +536,7 @@ window.__ModuleLoader__.load({
       const bodyRef = React.useRef(null);
       const headerRefs = React.useRef({});
       const sessionId = typeof props?.sessionId === 'string' ? props.sessionId : undefined;
-      const { state, refresh } = useLedger(sessionId);
+      const { state, refresh, afterWrite } = useLedger(sessionId);
       const data = state.phase === 'ready' ? state.data : null;
       const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
       const counts = data?.counts ?? {};
@@ -549,6 +641,7 @@ window.__ModuleLoader__.load({
                   key: status,
                   status,
                   tasks: tasks.filter((task) => task.status === status),
+                  sessionId, root: data.root, afterWrite,
                   onAccept: accept,
                   pending,
                   collapsed: collapsed[status] === true,
@@ -690,7 +783,7 @@ window.__ModuleLoader__.load({
       }, h(BookIcon), translate('title')), h('button', {
         type: 'button', 'aria-label': translate('close'), title: translate('close'), onClick: close,
         style: { border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 18 },
-      }, '×')), h('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, h(Panel, { key: request.token, sessionId: foreground ?? request.sessionId })), h('div', {
+      }, '×')), h('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, h(Panel, { key: request.token, sessionId: foreground })), h('div', {
         role: 'separator',
         'aria-label': translate('resize'),
         title: translate('resize'),

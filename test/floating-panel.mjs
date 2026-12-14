@@ -14,6 +14,8 @@ let activeLocale = 'en';
 let moduleDefinition;
 let fetchCalls = 0;
 let intervalCalls = 0;
+const mutations = [];
+let mutationOk = true;
 
 const React = {
   createElement(type, props, ...children) {
@@ -95,18 +97,24 @@ runInNewContext(source, {
     },
   },
   document: { documentElement: { lang: 'en' }, visibilityState: 'visible' },
-  fetch: async () => {
+  fetch: async (url, options) => {
+    if (url.startsWith('/todo-ledger/complete')) {
+      mutations.push({ url, options });
+      return { ok: true, json: async () => ({ ok: mutationOk, message: 'status changed' }) };
+    }
     fetchCalls += 1;
     return {
       ok: true,
       json: async () => ({
         kind: 'bound',
         root: '/repo',
-        counts: { doing: 1, todo: 2 },
+        counts: { doing: 1, todo: 2, review: 1, blocked: 1 },
         tasks: [
           { slug: 'alpha', description: 'Alpha', status: 'doing' },
           { slug: 'beta', description: 'Beta', status: 'todo' },
           { slug: 'gamma', description: 'Gamma', status: 'todo' },
+          { slug: 'delta', description: 'Delta', status: 'review' },
+          { slug: 'epsilon', description: 'Epsilon', status: 'blocked' },
         ],
       }),
     };
@@ -296,5 +304,76 @@ assert.match(english.unbound, /session directory is not available/);
 assert.match(chinese.unbound, /会话目录尚不可用/);
 activeLocale = 'zh';
 assert.match(JSON.stringify(sidebarEntry.component({})), /选择一个会话/);
+
+activeLocale = 'en';
+await new Promise((resolve) => setTimeout(resolve, 0));
+const actionsFor = (status, sessionId = 'session-test') => {
+  const tree = sidebarEntry.component({ sessionId });
+  const group = visit(tree, (node) => node.props.status === status);
+  const actions = visit(group.type(group.props), (node) => node.type?.name === 'TaskActions');
+  assert.ok(actions, `missing task controls for ${status}`);
+  return actions;
+};
+const button = (tree, label) => visit(tree, (node) => node.type === 'button' && node.children.includes(label))?.props;
+for (const status of ['review', 'doing', 'todo', 'blocked']) {
+  const row = actionsFor(status);
+  const tree = row.type(row.props);
+  assert.ok(button(tree, 'Archive') && button(tree, 'Delete'));
+  assert.equal(Boolean(button(tree, 'Accept')), status === 'review');
+}
+const row = actionsFor('doing');
+assert.notEqual(row.props.key, actionsFor('doing', 'session-other').props.key);
+const slots = [];
+const renderActions = () => {
+  let index = 0;
+  React.useState = (initial) => {
+    const i = index++;
+    if (!(i in slots)) slots[i] = initial;
+    return [slots[i], (next) => { slots[i] = typeof next === 'function' ? next(slots[i]) : next; }];
+  };
+  try { return row.type(row.props); } finally { React.useState = originalUseState; }
+};
+const reason = () => visit(renderActions(), (node) => node.type === 'input').props;
+button(renderActions(), 'Delete').onClick();
+assert.match(JSON.stringify(renderActions()), /cannot be undone/i);
+reason().onChange({ target: { value: '   ' } });
+assert.ok(!reason().required);
+assert.ok(!button(renderActions(), 'Confirm delete').disabled);
+button(renderActions(), 'Cancel').onClick();
+assert.equal(mutations.length, 0);
+for (const action of ['archive', 'delete']) {
+  const label = action === 'archive' ? 'Archive' : 'Delete';
+  button(renderActions(), label).onClick();
+  assert.equal(reason().value, '');
+  assert.ok(!button(renderActions(), `Confirm ${action}`).disabled);
+  reason().onChange({ target: { value: '  duplicate  ' } });
+  const before = fetchCalls;
+  const submission = button(renderActions(), `Confirm ${action}`).onClick();
+  assert.ok(reason().disabled);
+  await submission;
+  const { url, options } = mutations.at(-1);
+  assert.equal(url, '/todo-ledger/complete');
+  assert.equal(options.method, 'POST');
+  assert.deepEqual(JSON.parse(options.body), { action, reason: 'duplicate', confirmed: true, expectedStatus: 'doing', sessionId: 'session-test', taskSlug: 'alpha' });
+  assert.ok(fetchCalls > before);
+  assert.ok(button(renderActions(), label));
+}
+mutationOk = false;
+activeLocale = 'zh';
+button(renderActions(), '删除').onClick();
+assert.match(JSON.stringify(renderActions()), /无法撤销/);
+reason().onChange({ target: { value: '重复' } });
+await button(renderActions(), '确认删除').onClick();
+assert.match(JSON.stringify(renderActions()), /删除失败/);
+assert.equal(reason().value, '重复');
+button(renderActions(), '取消').onClick();
+assert.ok(button(renderActions(), '归档'));
+mutationOk = true;
+activeLocale = 'en';
+const review = actionsFor('review');
+await button(review.type(review.props), 'Accept').onClick();
+assert.equal(mutations.at(-1).url, '/todo-ledger/complete?slug=delta&sessionId=session-test');
+composerEntry.component({});
+assert.ok(!visit(overlayEntry.component(), (node) => node.type?.name === 'Panel')?.props.sessionId);
 
 console.log('✓ floating panel Client slot, locale and interaction contract passed');

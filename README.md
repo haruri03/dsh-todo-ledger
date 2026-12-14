@@ -231,21 +231,26 @@ command returns the whole log by accident.
 <img src="assets/sidebar-panel.png" width="420" alt="The sidebar ledger panel: in progress, to do, awaiting review with an Accept button, and blocked">
 
 The plugin also serves a sidebar panel for the ledger of the current session working directory:
-browsing is read-only, and the panel's only action is accepting a review task. It is opt-in: nothing is injected into the layout until a user opens the panel from the
+browsing does not change tasks. The panel is opt-in: nothing is injected into the layout until a user opens the panel from the
 right sidebar's guide capsule (named after the plugin); it then renders as a sidebar tab.
 
 - Four sections — `doing`, `todo`, `review`, `blocked` — with a count each, plus a per-state colour
   so the shape of the ledger reads at a glance.
 - Ordering is fixed: `doing` first, then `todo`, `review`, `blocked`; an empty section still shows.
-- The panel reads; it does not write task content. Polling runs only while the panel is visible
+- Polling runs only while the panel is visible
   (every 5 s), so a closed or backgrounded tab costs nothing.
 - When a session has no ledger above its working directory, or the ledger files disagree, the panel
   says so instead of guessing. Run `todo_doctor` to repair the latter.
 
 Each row under `review` carries an **accept** action. Accepting a review task from the panel archives
-it through the same path as `todo_complete`, recording the panel click as both the evidence and the
+it through the same path as `todo_complete`, recording `[USER MANUAL ACTION]` as evidence and a timestamped
 sign-off (`accepted from the ledger panel at <ISO timestamp>`). Only `review` tasks can be accepted
 this way; any other state is refused with an inline error rather than an alarm.
+
+Both panels offer two more actions on active tasks. Confirm with an optional reason or cancel. Blank reasons are recorded as `[USER MANUAL ACTION]`.
+
+- **Archive** drops the task without marking it complete. The archive retains its details and the reason. Dependent tasks stay blocked.
+- **Delete** permanently removes the task from the queue, index and detail files. Only the deletion log remains. Use this for mistaken entries, not work that needs a record.
 
 ### Floating panel
 
@@ -271,12 +276,13 @@ The viewport-clamped box (position plus size) is saved in browser local storage 
 the panel opens again. Visibility and ledger content are not saved there: opening the panel reads
 the current ledger rather than restoring a previous view.
 
-The panel talks to two host routes, both read-only in intent and dispatched as `GET`:
+The panel talks to two host routes:
 
 | Route | Purpose |
 |---|---|
 | `/todo-ledger/projection?sessionId=<id>` | Ledger projection for that session's working directory |
-| `/todo-ledger/complete?slug=<slug>&sessionId=<id>` | Accept one `review` task; the only side-effecting call |
+| `GET /todo-ledger/complete?slug=<slug>&sessionId=<id>` | Accept one `review` task |
+| `POST /todo-ledger/complete` | Archive or delete an active task using a confirmed JSON request bound to the session and expected status |
 
 A host restart is required after installing or updating the host-side code; the panel itself is plain
 client JavaScript shipped by the package, so it needs no build step and appears after a page refresh.
