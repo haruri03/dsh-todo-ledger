@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
+### Changed
+
+- `todo_context` and `todo-context` now return counts in `overview`, paged `tasks` and a summary by default for `task`. Request a heading or `section=full` to read text. Use `archive=true` (`--archive`) for read-only archived records. Continue with the returned cursor and unchanged selectors.
+
+- Automatic discovery now checks the current directory, then bounded descendants, never parents. To share a parent ledger intentionally, pass its project root explicitly. Ambiguous or incomplete searches require an explicit selection.
+
+- New ledgers default to `.todo/`; `_todo/` and `todo/` remain usable in place. External tools must support the selected directory name.
+- Explicit instructions to complete a named task count as signoff. The agent guidance distinguishes completion from dropping work.
+
+- **Leaner resident prompt.** The always-on section now carries the rules, task totals, bounded
+  slugs for review/blocked/doing tasks, and an optional edit reminder. Progress text, checkpoints,
+  log summaries, timestamps, and edit counts remain available through `todo_snapshot` and
+  `todo_context` on demand.
+- **Tool descriptions focus on selection and effects.** Detailed usage lives in parameters, help
+  text, and README sections instead of repeating the resident rules.
+- **Read-only shell calls no longer count as edits.** The edit reminder and turn auto-log only
+  classify explicit file-editing tools and ledger tools; the reminder text stays stable past the
+  threshold so ordinary work does not keep rewriting the resident section.
+
 ## [0.5.1] - 2026-12-14
 
 You can now archive or delete tasks directly from the sidebar and floating panel. Accept stays a
