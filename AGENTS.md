@@ -24,15 +24,15 @@ test/smoke.mjs          host-free smoke test (not published)
 
 ## Data layout (written into the consuming repo)
 
-The directory name prefers `_todo/`; a repo that already has `todo/` keeps that name. Only one of the two is recognized:
+New ledgers use `.todo/`. For existing ledgers, use the first match in this order: `.todo/`, `_todo/`, `todo/`.
 
 ```
-_todo/todo.md            queue
-_todo/tasks.md           index
-_todo/tasks/<slug>.md    detail (progress / blocker / related files)
-_todo/archived/          closure and delivery records
-_todo/context/now.md     current goal (todo_checkpoint)
-_todo/context/log.md     append-only log
+.todo/todo.md            queue
+.todo/tasks.md           index
+.todo/tasks/<slug>.md    detail (progress / blocker / related files)
+.todo/archived/          closure and delivery records
+.todo/context/now.md     current goal (todo_checkpoint)
+.todo/context/log.md     append-only log
 ```
 
 ## Verification

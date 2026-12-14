@@ -6,7 +6,7 @@
     - id: todo-ledger
       name: './lib/index.js'
       config:
-        # Optional: pin the repo root (the directory containing todo/). Unset, the ledger is found upward from the session working directory.
+        # Optional: pin the project root. Otherwise search locally, then below the session working directory.
         # root: <repo-root>
         sectionOrder: 180
         maxSnapshotChars: 4000

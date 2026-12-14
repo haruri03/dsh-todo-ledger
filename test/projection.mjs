@@ -6,8 +6,9 @@ import { readProjection } from '../lib/projection.js';
 
 const fixture = mkdtempSync(join(tmpdir(), 'todo-ledger-projection-'));
 try {
-  const cwd = join(fixture, 'nested');
-  mkdirSync(cwd);
+  const cwd = fixture;
+  const nested = join(fixture, 'nested');
+  mkdirSync(nested);
   assert.equal(readProjection(cwd).kind, 'absent');
   assert.equal(existsSync(join(fixture, '_todo')), false);
 
@@ -22,6 +23,7 @@ try {
     writeFileSync(join(base, 'tasks', `${slug}.md`), `---\nslug: ${slug}\nstatus: ${status}\ntitle: ${slug}\n---\n\n## Progress\n`);
   }
   const snapshot = readProjection(cwd);
+  assert.equal(readProjection(nested).kind, 'absent');
   assert.equal(snapshot.kind, 'ready');
   assert.equal(snapshot.root, fixture);
   assert.deepEqual(snapshot.tasks.map(({ slug }) => slug), ['active-task', 'next-task', 'review-task', 'blocked-task']);

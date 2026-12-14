@@ -26,15 +26,15 @@ function usage() {
     '',
     'options:',
     '  -a, --action <name>   overview (default) | tasks | task | checkpoint | logs | log',
-    '      --root <dir>      ledger repo root, default: nearest root above --cwd',
+    '      --root <dir>      exact project root; default: local, then one unique descendant',
     '      --cwd <dir>       directory to start the root search from',
     '      --slug <slug>     required for --action task',
-    '      --section <name>  task body section: goal | subtasks | acceptance | progress | blocker',
-    '      --archive         with --action task, read the archived record instead',
+    '      --section <name>  task heading or full; omit for summary',
+    '      --archive         archived tasks or task instead of active',
     '      --id <ref>        required for --action log: #3 or L12',
     '      --status <state>  with --action tasks: todo | doing | blocked | review',
     '      --limit <n>       with --action tasks|logs, 1..200',
-    '      --cursor <token>  continue a previous page',
+    '      --cursor <token>  continue tasks, logs or section with the same selectors',
     '      --max-bytes <n>   per-field text budget, 200..32768',
     '      --json            print the raw envelope instead of the text view',
     '  -h, --help            show this message',
@@ -57,10 +57,15 @@ function parseArgs(argv) {
     const name = eq > -1 ? arg.slice(0, eq) : arg
     const key = FLAGS[name]
     if (!key) return { error: 'unknown option: ' + name }
+    if (key === 'archive' && eq === -1 && !['true', 'false', '1', '0'].includes(argv[i + 1])) {
+      params.archive = true
+      continue
+    }
     let value = eq > -1 ? arg.slice(eq + 1) : argv[i + 1]
     if (eq === -1) i += 1
     if (value === undefined) return { error: 'missing value for ' + name }
     if (key === 'archive') {
+      if (!['', 'true', 'false', '1', '0'].includes(value)) return { error: 'invalid --archive value' }
       params.archive = value === '' || value === 'true' || value === '1'
       continue
     }
@@ -85,23 +90,26 @@ function textView(envelope) {
   out.push(head + (envelope.root ? ' · ' + envelope.root : ''))
   if (envelope.coverage) out.push(line('coverage', envelope.coverage))
   const data = envelope.data || {}
+  if (data.candidates?.length) out.push(line('candidates', data.candidates.join(', ')))
   if (envelope.action === 'overview') {
     out.push(line('tasks', data.tasks ? JSON.stringify(data.tasks) : undefined))
-    out.push(line('log entries', data.log?.total))
-    out.push(line('checkpoint', data.checkpoint?.age))
+    out.push(line('archived', data.archived))
+    out.push(line('log available', data.log?.available))
+    out.push(line('checkpoint available', data.checkpoint?.available))
     out.push(line('next', data.next))
   } else if (envelope.action === 'tasks') {
     out.push(line('total', data.total))
     out.push(
-      list(data.tasks, (t) => '- [' + t.status + '] ' + t.slug + (t.title ? ' — ' + t.title : '') + (t.updated ? ' (' + t.updated + ')' : '')),
+      list(data.tasks, (t) => '- [' + (t.outcome || t.status) + '] ' + t.slug + (t.title ? ' — ' + t.title : '')),
     )
   } else if (envelope.action === 'task') {
     out.push(line('slug', data.slug))
     out.push(line('status', data.status))
     out.push(line('title', data.title))
     out.push(line('updated', data.updated))
-    if (data.section) out.push('section ' + data.section + ':\n' + (data.text || '(empty)'))
-    else if (data.text) out.push('\n' + data.text)
+    out.push(line('outcome', data.outcome))
+    out.push(line('sections', data.sections?.join(', ')))
+    if (data.section) out.push('section ' + data.section + ':\n' + (data.body || '(empty)'))
     out.push(line('path', data.path))
   } else if (envelope.action === 'checkpoint') {
     out.push(line('path', data.path))

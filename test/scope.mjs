@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { apply } from '../lib/index.js';
+import { cmdAdd, layout, ensureLayout, findRoot } from '../lib/store.js';
+import { readContext } from '../lib/context-reader.js';
+import { readProjection } from '../lib/projection.js';
+import { completeBody } from '../lib/bridge.js';
+
+const base = mkdtempSync(join(tmpdir(), 'ledger-scope-'));
+const cwd = join(base, 'workspace');
+const a = join(cwd, 'group', 'a');
+const b = join(cwd, 'b');
+const tools = new Map();
+let section;
+const exec = { agent: { session: {} } };
+const run = async (name, args = {}) => tools.get(name).execute(args, exec);
+const overview = () => readContext({ cwd, action: 'overview' });
+delete process.env.TODO_ROOT;
+try {
+  apply({ workingDirectory: { get: () => cwd }, tools: { register: t => tools.set(t.name, t) },
+    systemPrompt: { section: s => { section = () => s.text(exec); } }, on() {}, webServer: { register() {} } });
+  mkdirSync(cwd);
+  ensureLayout(layout(base));
+  ensureLayout(layout(join(cwd, 'node_modules', 'ignored')));
+  assert.equal(findRoot(cwd), undefined);
+  assert.equal(overview().status, 'absent');
+  assert.match(section(), /No ledger found/);
+  await assert.rejects(run('todo_list'), /No ledger/);
+  await assert.rejects(run('todo_add', { root: 'missing', slug: 'bad' }));
+  assert.equal(existsSync(join(cwd, 'missing')), false);
+  cmdAdd(layout(a), { slug: 'alpha', status: 'review' });
+  assert.equal(overview().root, a);
+  assert.equal(readProjection(cwd).root, a);
+  assert.equal(completeBody(undefined, { cwd, slug: 'alpha', expectedRoot: b }).kind, 'stale');
+  assert.match(section(), /alpha/);
+  await assert.rejects(run('todo_init'), /root/);
+  cmdAdd(layout(b), { slug: 'beta', status: 'review' });
+  const before = readFileSync(layout(a).log, 'utf8');
+  assert.equal(findRoot(cwd), undefined);
+  assert.equal(readProjection(cwd).kind, 'ambiguous');
+  assert.equal(completeBody(undefined, { cwd, slug: 'alpha' }).ok, false);
+  assert.equal(overview().status, 'invalid');
+  assert.equal((await run('todo_context', { action: 'overview' })).envelope.status, 'invalid');
+  assert.match(section(), /Multiple ledgers/);
+  await assert.rejects(run('todo_init'), /root/);
+  await assert.rejects(run('todo_note', { note: 'wrong' }), /root/);
+  assert.equal(readFileSync(layout(a).log, 'utf8'), before);
+  assert.equal((await run('todo_context', { action: 'overview', root: 'group/a' })).root, a);
+  await run('todo_init', { root: '.' });
+  assert.equal(findRoot(cwd), cwd);
+  assert.equal(readProjection(cwd).root, cwd);
+  assert.equal(overview().root, cwd);
+  const deep = join(base, 'deep');
+  ensureLayout(layout(join(deep, 'one')));
+  ensureLayout(layout(join(deep, 'a/b/c/d/e')));
+  assert.equal(findRoot(deep), undefined);
+  assert.equal(readProjection(deep).kind, 'ambiguous');
+} finally {
+  rmSync(base, { recursive: true, force: true });
+}

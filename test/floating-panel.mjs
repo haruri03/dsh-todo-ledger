@@ -354,7 +354,7 @@ for (const action of ['archive', 'delete']) {
   const { url, options } = mutations.at(-1);
   assert.equal(url, '/todo-ledger/complete');
   assert.equal(options.method, 'POST');
-  assert.deepEqual(JSON.parse(options.body), { action, reason: 'duplicate', confirmed: true, expectedStatus: 'doing', sessionId: 'session-test', taskSlug: 'alpha' });
+  assert.deepEqual(JSON.parse(options.body), { action, reason: 'duplicate', confirmed: true, expectedRoot: '/repo', expectedStatus: 'doing', sessionId: 'session-test', taskSlug: 'alpha' });
   assert.ok(fetchCalls > before);
   assert.ok(button(renderActions(), label));
 }
@@ -372,7 +372,7 @@ mutationOk = true;
 activeLocale = 'en';
 const review = actionsFor('review');
 await button(review.type(review.props), 'Accept').onClick();
-assert.equal(mutations.at(-1).url, '/todo-ledger/complete?slug=delta&sessionId=session-test');
+assert.equal(mutations.at(-1).url, '/todo-ledger/complete?slug=delta&expectedRoot=%2Frepo&sessionId=session-test');
 composerEntry.component({});
 assert.ok(!visit(overlayEntry.component(), (node) => node.type?.name === 'Panel')?.props.sessionId);
 

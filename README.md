@@ -9,7 +9,7 @@
 Repository: https://github.com/haruri03/dsh-todo-ledger
 
 A host-level DSH plugin that turns the todo ledger workflow into a resident prompt section,
-a set of native tools, and context stored inside the repository's `_todo/` directory.
+a set of native tools, and context stored inside the repository's `.todo/` directory.
 
 It addresses the failure mode where rules live in a skill or `AGENTS.md`, the model forgets to
 read them, and the task list has to be rewritten every turn:
@@ -17,9 +17,9 @@ read them, and the task list has to be rewritten every turn:
 | Before | This plugin |
 |---|---|
 | Rules live in `AGENTS.md` / a skill and stop working when the model does not read them | A host-level `systemPrompt.section` is present every step of every session, with no load step to forget |
-| The system `todo_write` list is overwritten each turn and progress is lost | Authoritative state lives in the repository's `_todo/` files and survives sessions and compaction |
-| Context exists only in conversation history and disappears after compaction | `todo_checkpoint` / `todo_note` write conclusions and next steps into `_todo/context/`, and a snapshot is injected on every prompt assembly |
-| The model has to assemble shell commands itself | 12 native tools with schema validation and readable errors |
+| The system `todo_write` list is overwritten each turn and progress is lost | Authoritative state lives in the repository's `.todo/` files and survives sessions and compaction |
+| Context exists only in conversation history and disappears after compaction | `todo_checkpoint` / `todo_note` write conclusions and next steps into `.todo/context/`, and a snapshot is injected on every prompt assembly |
+| The model has to assemble shell commands itself | 14 native tools with schema validation and readable errors |
 
 The file format is fully compatible with an external todo CLI: the plugin and the original CLI can
 both write the same repository and both can run `doctor` on it.
@@ -83,16 +83,16 @@ Tarball URLs are accepted too. To update, remove and reinstall, or wait for an u
 After installation, every new session carries a `[todo-ledger · cross-session tasks and context]`
 prompt section, and the tool list gains:
 
-`todo_context / todo_list / todo_add / todo_show / todo_status / todo_complete / todo_archive / todo_remove / todo_note / todo_checkpoint / todo_snapshot / todo_doctor / todo_init`
+`todo_context / todo_list / todo_add / todo_describe / todo_show / todo_status / todo_complete / todo_archive / todo_remove / todo_note / todo_checkpoint / todo_snapshot / todo_doctor / todo_init`
 
 No restart is required.
 
 ## Layout
 
-Inside the repository root (the directory that contains `_todo/`; a repository that already keeps `todo/` keeps working, the plugin accepts either name):
+New ledgers use `.todo/`. Existing ledgers stay in place. At each root, complete ledgers (both `tasks.md` and `todo.md`) take priority in this order: `.todo/`, `_todo/`, `todo/`. They are never merged. Pass the containing project directory as `root`.
 
 ```
-_todo/
+.todo/
 ├── todo.md              queue: `- [status] slug`
 ├── tasks.md             index: `- [status] **slug** — title → [details](tasks/slug.md)`
 ├── tasks/<slug>.md      details: goal / subtasks / acceptance / progress / blockers / files
@@ -105,8 +105,7 @@ _todo/
 
 States are `todo` / `doing` / `blocked` / `review`; there is no `done`. `review` means work is
 finished and waiting for the owner's sign-off. Closing a task requires both `evidence` and
-`signoff` (the owner's own words); neither may be omitted. This is a hard rule of the todo ledger
-workflow.
+`signoff` (the owner's own words). An explicit instruction to complete a named task counts as signoff without further confirmation. Use `todo_complete` to complete and archive; `todo_archive` means dropping the task.
 
 ## How it works
 
@@ -118,13 +117,13 @@ flowchart LR
     cli["todo-context CLI"]
   end
   subgraph plugin["dsh-todo-ledger"]
-    section["prompt section + snapshot"]
+    section["prompt section + compact snapshot"]
     store["lib/store.js"]
     reader["lib/context-reader.js"]
     format["lib/format.js<br/>EN/ZH templates + alias table"]
   end
   subgraph repo["repository"]
-    files["_todo/<br/>todo.md · tasks.md · tasks/*.md<br/>archived/ · context/now.md · context/log.md"]
+    files[".todo/<br/>todo.md · tasks.md · tasks/*.md<br/>archived/ · context/now.md · context/log.md"]
   end
   prompt --> section
   section -->|reads| store
@@ -136,7 +135,8 @@ flowchart LR
 ```
 
 The prompt section is assembled from the ledger, not stored in it: every prompt gets a fresh
-snapshot, so a stale session cannot revive a stale task list.
+compact snapshot, so a stale session cannot revive a stale task list. The compact text omits
+clock-driven and per-call counters, so the host sees no change during ordinary read-only work.
 
 ```mermaid
 stateDiagram-v2
@@ -160,20 +160,29 @@ does.
 
 ```mermaid
 flowchart TD
-  snapshot["injected snapshot<br/>totals · review and blocked · doing progress<br/>now.md · last 3 log summaries with refs"] --> overview["todo_context overview<br/>tasks.total · log.total · revision"]
-  overview --> tasks["action: tasks"]
+  snapshot["resident compact snapshot<br/>state totals · bounded task slugs · edit reminder"] --> overview["todo_context overview<br/>tasks.total · log.total · revision"]
+  detail["todo_snapshot on demand<br/>freshness · progress · now.md · recent logs"] --> overview
+  overview --> tasks["tasks: active or archived"]
   overview --> logs["action: logs (limit, cursor)<br/>ref · time · summary"]
-  overview --> task["action: task slug"]
+  tasks --> task["task + slug: summary and available sections"]
+  task --> body["section: heading or full"]
   overview --> checkpoint["action: checkpoint"]
   logs --> log["action: log, ref #N<br/>that one entry in full"]
 ```
 
-The same four actions exist as `todo-context` subcommands. Nothing returns the whole log by
-accident: the index is bounded, and a full entry needs its ref.
+### Reading only what you need
+
+`todo_context` and `todo-context` share the same read path. Reuse a current overview or start with `overview`. If you already know the slug, skip the list.
+
+1. `todo_context { action: "tasks" }` lists active tasks, 10 per page by default. `status` filters active tasks only. For archived tasks, use `archive: true` on **both** `tasks` and `task` (CLI: `--archive`).
+2. `todo_context { action: "task", slug: "example" }` returns a summary and the available section names, not the body.
+3. Add `section: "progress"` or another returned heading to read one section. Use `section: "full"` for the entire body, still paginated. `maxBytes` (CLI: `--max-bytes`) limits each body page to 4,000 bytes by default, adjustable from 200 to 32,768.
+
+For `tasks`, `logs` and task body pages, repeat the same request with the returned `cursor` (CLI: `--cursor`). Keep the project and selectors unchanged, including the archive flag. If the cursor is invalid, restart that query without it. A partial page cannot establish that an item is absent.
 
 ```mermaid
 flowchart LR
-  init["todo_init / todo_add<br/>language: en or zh, default en"] --> langfile["_todo/context/language"]
+  init["todo_init / todo_add<br/>language: en or zh, default en"] --> langfile[".todo/context/language"]
   langfile --> tmpl["template(lang)"]
   tmpl --> written["headings · placeholders · index link label<br/>· delivery record fields"]
   written --> files["ledger files"]
@@ -185,8 +194,8 @@ flowchart LR
 
 | Tool | Purpose |
 |---|---|
-| `todo_list` | List tasks and states (optionally filtered); call it before starting work |
-| `todo_show` | Show one task's details |
+| `todo_list` | List active tasks, optionally by state, when the overview is insufficient |
+| `todo_show` | Read one active task in full without paging |
 | `todo_add` | Create a task (unique kebab-case slug); accepts an optional `description` — the one-line label the panel shows instead of the title |
 | `todo_describe` | Change only that label (the task's `description`): rewrites the frontmatter field and the `tasks.md` index row so the panel picks it up on the next read; slug, state and `depends_on` are untouched |
 | `todo_status` | Change state and sync the task frontmatter, index, and queue |
@@ -195,14 +204,18 @@ flowchart LR
 | `todo_remove` | Delete one entry outright — active or already archived — from the queue, the index and disk; requires `reason`. Nothing is kept, so prefer `todo_complete` or `todo_archive` when the work needs a record |
 | `todo_note` | Append to `context/log.md`; with `slug`, insert at the end of that task's `## Progress` section (the placeholder is removed on first write); with `state`, advance the state machine in the same call |
 | `todo_checkpoint` | Overwrite `context/now.md`: current goal / next step / key files |
-| `todo_snapshot` | Read-only: return the snapshot that would be injected into the prompt (check whether the ledger is stale) |
-| `todo_context` | Bounded reads for progressive disclosure: `overview` first, then `logs` (summaries with stable refs and a cursor), `log` (one entry in full), `task`, or `checkpoint` |
+| `todo_snapshot` | Read-only detailed diagnostics and freshness on demand; this is not the compact resident prompt |
+| `todo_context` | Read `overview`, `tasks`, `task` (summary or body), `checkpoint`, `logs` (summaries) or `log` (one entry by ref) |
 | `todo_doctor` | Two-way consistency check; returns errors and warnings |
-| `todo_init` | Create the `_todo/` skeleton (only when the user asks) |
+| `todo_init` | Create the `.todo/` skeleton (only when the user asks) |
 
-Every tool accepts an optional `root`, so it can operate on repositories outside the workspace:
+## Choosing a ledger
 
-`todo_doctor { root: "<repo-root>" }`.
+Automatic discovery checks the working directory first. It **never searches parents**. If there is no local ledger, it searches descendants breadth-first, up to four levels and 256 directories. It skips hidden directories, names starting with `_`, `node_modules`, `build`, `dist`, `vendor` and symbolic links. Each branch stops at the first ledger.
+
+Only a complete scan with one match selects a child automatically. For multiple matches or an incomplete scan, choose the project explicitly. Every host tool accepts `root` relative to the session working directory or as an absolute path. For example, `todo_list { root: "api" }` selects the `api` project, not its ledger directory.
+
+When child ledgers are found, `todo_init` requires an explicit `root` even for a single match. After confirming the location, use `todo_init { root: "." }` to create a local ledger or specify the intended project directory instead.
 
 ## Command line
 
@@ -212,16 +225,19 @@ returns.
 
 ```powershell
 todo-context --action overview --root <repo-root>
-todo-context --action logs --limit 5 --root <repo-root>
-todo-context --action log --ref "#42" --root <repo-root>
+todo-context --action tasks --status doing --root <repo-root>
 todo-context --action task --slug <slug> --root <repo-root>
+todo-context --action task --slug <slug> --section progress --max-bytes 2000 --root <repo-root>
+todo-context --action tasks --archive --root <repo-root>
+todo-context --action task --archive --slug <slug> --section full --root <repo-root>
+todo-context --action logs --limit 5 --root <repo-root>
+todo-context --action log --id "#42" --root <repo-root>
 todo-context --action checkpoint --root <repo-root>
 ```
 
 `--action` is one of `overview` / `tasks` / `task` / `checkpoint` / `logs` / `log`. Exit codes:
 `0` success (a missing ledger also exits `0` and reports it), `1` inconsistent ledger or internal
-error, `2` invalid arguments. `--root` defaults to the current directory, and a ledger in a parent
-directory is found automatically.
+error, `2` invalid arguments. Without `--root`, discovery starts in the CLI's current directory and searches down only. `--root <repo-root>` selects that exact project.
 
 The binary and the tool share one implementation, so both apply the same bounded-detail rules: no
 command returns the whole log by accident.
@@ -239,8 +255,7 @@ right sidebar's guide capsule (named after the plugin); it then renders as a sid
 - Ordering is fixed: `doing` first, then `todo`, `review`, `blocked`; an empty section still shows.
 - Polling runs only while the panel is visible
   (every 5 s), so a closed or backgrounded tab costs nothing.
-- When a session has no ledger above its working directory, or the ledger files disagree, the panel
-  says so instead of guessing. Run `todo_doctor` to repair the latter.
+- The panel uses the session working directory, not host tool pins. If discovery cannot select a unique ledger, open the session in the intended project. If ledger files disagree, use `todo_doctor` to diagnose the mismatch.
 
 Each row under `review` carries an **accept** action. Accepting a review task from the panel archives
 it through the same path as `todo_complete`, recording `[USER MANUAL ACTION]` as evidence and a timestamped
@@ -314,31 +329,31 @@ both of its predecessors are completed — one is not enough. `legacy` has no pr
 
 ## How context survives
 
-1. On each system-prompt assembly the plugin finds the nearest `_todo/` above the session working
-   directory and injects:
-   - **Ledger last written: N ago** (the newest mtime among `context/log.md`, `tasks.md`, and `now.md`);
-   - **Session staleness**: how many tool calls happened since the last `todo_*` write and how many
-     of them were writes; 3 or more writes adds a ⚠ telling the agent to update the ledger first;
-   - **Task totals** (four states), **review items** (with `(Nd)` days waiting) and **blocked** slugs;
-   - **Progress of doing tasks**: the last real line of the task's `## Progress` section (≤80 chars);
-     the whole line is omitted when there is no progress; a state unchanged for 2+ days is marked
-     `state Nd unchanged`; template placeholders are filtered out;
-   - The body of `context/now.md` and the last 6 log entries.
-2. At every turn end (`agent/turn-stopping`) the plugin counts write-class operations per **turn
-   boundary**. At 3 or more it appends a factual log entry (tool calls / writes / state changes)
-   without inventing semantics. If the turn only wrote notes and never advanced a state, the entry
-   says the state machine did not advance. It deliberately does **not** measure from the last
-   `todo_*` write, because a final `todo_note` would reset the counter and hide a turn that edited
-   many files but left a single note.
-3. `todo_checkpoint` records conclusions, not long excerpts; `todo_note` records small findings;
+1. When a ledger is selected, the plugin injects a compact summary on each system-prompt assembly:
+   - **Task totals** for all four states, plus bounded slug lists for `review`, `blocked`, and
+     `doing`; overflow points to `todo_list`;
+   - a stable reminder when 3 or more explicit file edits (`write`, `edit`, `apply_patch`) happened
+     since the last `todo_*` write. The count and elapsed time are omitted, so further edits do not
+     churn the prompt; generic shell and read-only calls do not trigger it;
+   - no task descriptions, progress text, ledger timestamps, checkpoint body, or log summaries.
+2. `todo_snapshot` returns the detailed diagnostic view on demand: root, latest write time, session
+   accounting counts, review age, doing progress and blockers, a checkpoint preview and up to three
+   recent log summaries. Use `todo_show` for one task or `todo_context` for a targeted read.
+3. At every turn end (`agent/turn-stopping`) the plugin counts explicit editing and ledger tools per
+   **turn boundary**. At 3 or more it appends a factual log entry (tool calls / writes / state
+   changes) without inventing semantics. If the turn only wrote notes and never advanced a state,
+   the entry says the state machine did not advance. It deliberately does **not** measure from the
+   last `todo_*` write, because a final `todo_note` would reset the counter and hide a turn that
+   edited many files but left a single note. Generic shell calls are not classified as edits.
+4. `todo_checkpoint` records conclusions, not long excerpts; `todo_note` records small findings;
    writes append a trace automatically.
-4. After compaction, a new session, or a DSH restart, the next prompt still carries the snapshot,
-   so work can continue.
-5. Without a `_todo/` directory the plugin only injects the rules and mentions `todo_init`; it never
-   creates the directory on its own.
+5. After compaction, a new session, or a DSH restart, the resident rules point the agent to the
+   current checkpoint and needed task details; the compact totals and slugs remain visible.
+6. Without a ledger the plugin only injects the short initialization rule and mentions
+   `todo_init`; it never creates the directory on its own.
 
 > The unsolved half: the semantic summary is still written by the model. The plugin turns "the
-> ledger is stale" into a visible fact and a ⚠ instead of inventing conclusions for the model.
+> ledger is stale" into an on-demand diagnostic and a ⚠ instead of inventing conclusions for the model.
 
 ## Configuration
 
@@ -353,8 +368,7 @@ This row in `cordis.patch.yml` can be adjusted:
     maxSnapshotChars: 4000             # snapshot size limit, default 4000
 ```
 
-Without `root`, the plugin searches upward from the session working directory for
-`_todo/tasks.md`; if that fails it uses the `TODO_ROOT` environment variable.
+Host tools support a configured `root` or `TODO_ROOT` as a project pin when no per-call `root` is supplied. These pins do not set the CLI or panel working directory.
 
 ## Verification
 
@@ -373,5 +387,5 @@ without `signoff`. When `TODO_CLI` points at an external `todo.js`, the test als
 plugin_manager remove_bundle --target dsh-todo-ledger
 ```
 
-The plugin removes only its own registrations; the `_todo/` directory (including `context/`) is left
+The plugin removes only its own registrations; the `.todo/` directory (including `context/`) is left
 untouched.

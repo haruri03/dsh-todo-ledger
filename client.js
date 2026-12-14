@@ -25,7 +25,8 @@ window.__ModuleLoader__.load({
         title: '待办账本',
         description: '当前目录的账本：进行中、待办、待复核、受阻',
         loading: '正在读取账本…',
-        absent: '当前目录没有 _todo/ 或 todo/ 账本',
+        absent: '当前目录没有 .todo/、_todo/ 或 todo/ 账本',
+        ambiguous: '发现多个账本或搜索未完成，请在目标项目根目录打开会话。',
         inconsistent: '账本不一致：队列、索引与任务详情对不上',
         error: '读取账本失败',
         stale: '下面是上一次成功读取的结果，正在重试…',
@@ -68,7 +69,8 @@ window.__ModuleLoader__.load({
         title: 'Todo ledger',
         description: "This directory's ledger: in progress, to do, awaiting review, blocked",
         loading: 'Reading the ledger…',
-        absent: 'No _todo/ or todo/ ledger in this directory',
+        absent: 'No .todo/, _todo/ or todo/ ledger in this directory',
+        ambiguous: 'Multiple ledgers or incomplete search. Open a session at the target project root.',
         inconsistent: 'Ledger is inconsistent: queue, index and task files disagree',
         error: 'Could not read the ledger',
         stale: 'Showing the last successful read; retrying…',
@@ -414,7 +416,7 @@ window.__ModuleLoader__.load({
       return { state: resource.state, refresh, afterWrite };
     }
 
-    function TaskActions({ task, sessionId, onAccept, accepting, afterWrite }) {
+    function TaskActions({ task, sessionId, root, onAccept, accepting, afterWrite }) {
       const [action, setAction] = React.useState(null);
       const [reason, setReason] = React.useState('');
       const [error, setError] = React.useState(null);
@@ -435,7 +437,7 @@ window.__ModuleLoader__.load({
           const response = await fetch('/todo-ledger/complete', {
             method: 'POST',
             headers: { accept: 'application/json', 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action, confirmed: true, reason: reason.trim(), taskSlug: task.slug, sessionId, expectedStatus: task.status }),
+            body: JSON.stringify({ action, confirmed: true, reason: reason.trim(), taskSlug: task.slug, sessionId, expectedRoot: root, expectedStatus: task.status }),
           });
           const result = await response.json();
           if (!response.ok || result?.ok !== true) {
@@ -519,7 +521,7 @@ window.__ModuleLoader__.load({
                     h('span', { style: styles.slug }, task.slug),
                     h(TaskActions, {
                       key: JSON.stringify([sessionId, root, task.slug, status]),
-                      task, sessionId, onAccept, accepting: pending[task.slug] === true, afterWrite,
+                      task, sessionId, root, onAccept, accepting: pending[task.slug] === true, afterWrite,
                     }),
                   ),
                 ),
@@ -563,6 +565,7 @@ window.__ModuleLoader__.load({
           setPending((current) => ({ ...current, [slug]: true }));
           try {
             const query = new URLSearchParams({ slug });
+            if (data?.root) query.set('expectedRoot', data.root);
             if (sessionId) query.set('sessionId', sessionId);
             const response = await fetch(`${ROUTE.replace('projection', 'complete')}?${query.toString()}`, {
               headers: { accept: 'application/json' },
@@ -580,7 +583,7 @@ window.__ModuleLoader__.load({
             });
           }
         },
-        [sessionId, refresh],
+        [sessionId, refresh, data?.root],
       );
 
       const note = React.useMemo(() => {
@@ -590,6 +593,7 @@ window.__ModuleLoader__.load({
         }
         if (data === null) return translate('error');
         if (data.kind === 'absent') return translate('absent');
+        if (data.kind === 'ambiguous') return [translate('ambiguous'), ...(data.candidates ?? [])].join(' · ');
         if (data.kind === 'inconsistent') return translate('inconsistent');
         if (data.kind === 'no-session') return translate('noSession');
         if (data.kind === 'unbound') return translate('unbound');
