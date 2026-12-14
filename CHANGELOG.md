@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+Todo Ledger loads again on DSH 0.3.0-rc.2. Agents can remove mistaken entries without editing
+Markdown by hand, and the prompt now requires confirmation before changing another session's tasks.
+Existing ledgers need no migration.
+
 ### Added
 
 - **`todo_remove` deletes one entry outright** — an agent that judged a task wrong would rather leave it
@@ -20,6 +26,12 @@ All notable changes to this project are documented here. The format follows
   parent session or another session is allowed, but changing, closing, archiving or removing them now
   requires the user to confirm it in the conversation. The prompt section leaves that to the agent's
   judgement no longer, and a delegated task is explicitly not permission to edit the parent ledger.
+
+### Fixed
+
+- **DSH 0.3 support** — the previous version range excluded the entire 0.3 line, so DSH skipped the
+  bundle before it could register any tools. The range now accepts 0.3.0-rc.2 and later 0.3.x releases
+  without a version exemption, while retaining the previous 0.1.x and 0.2.x range.
 
 ## [0.4.3] - 2026-11-21
 
