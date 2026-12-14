@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-14
+
+You can now archive or delete tasks directly from the sidebar and floating panel. Accept stays a
+one-click action for tasks awaiting review. Existing ledgers need no migration.
+
+### Added
+
+- **Archive** drops an active task but keeps its details and delivery record. Unlike Accept, it does
+  not unblock dependent tasks.
+- **Delete** permanently removes a mistaken entry from the queue, index and task files. Only the
+  deletion log remains. Both actions ask for confirmation and can be cancelled.
+
+### Changed
+
+- **Reasons are optional in the panel.** Blank reasons default to `[USER MANUAL ACTION]`. Accept
+  records the same marker as evidence and keeps the timestamped sign-off. Agent tool requirements
+  are unchanged.
+- **Archive and Delete check the session and task status** before writing. If the status has changed
+  since the panel loaded, refresh the ledger and review the task again.
+
 ## [0.5.0] - 2026-12-14
 
 Todo Ledger loads again on DSH 0.3.0-rc.2. Agents can remove mistaken entries without editing
