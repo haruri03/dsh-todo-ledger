@@ -110,7 +110,7 @@ runInNewContext(source, {
         root: '/repo',
         counts: { doing: 1, todo: 2, review: 1, blocked: 1 },
         tasks: [
-          { slug: 'alpha', description: 'Alpha', status: 'doing' },
+          { slug: 'alpha', description: 'Alpha', status: 'doing', progress: 'Latest progress note' },
           { slug: 'beta', description: 'Beta', status: 'todo' },
           { slug: 'gamma', description: 'Gamma', status: 'todo' },
           { slug: 'delta', description: 'Delta', status: 'review' },
@@ -247,7 +247,7 @@ assert.equal(visit(overlay, (node) => node.type === 'section').props.style.overf
 assert.match(source, /'data-todo-ledger-chip': status,[\s\S]{0,400}?onClick: \(\) => jumpToSection\(status\)/, 'the status badge must be a clickable jump control');
 assert.match(source, /jumpToSection = \(status\) =>/, 'no jump handler exists for the status badges');
 assert.match(source, /scrollTop \+= header\.getBoundingClientRect\(\)\.top - scroller\.getBoundingClientRect\(\)\.top/, 'the jump must align the section header with the top of the list without scrolling the page');
-assert.match(source, /requestAnimationFrame\(scroll\)/, 'the jump must wait for a collapsed section to re-expand before measuring');
+assert.match(source, /runFrame\(scroll\)/, 'the jump must wait for a collapsed section to re-expand before measuring');
 assert.match(source, /'data-todo-ledger-section-header': status,[\s\S]{0,500}?aria-expanded/, 'each section header needs an expanded state for screen readers');
 assert.match(source, /'data-todo-ledger-section-header': status,[\s\S]{0,600}?onClick: \(\) => onToggle\(status\)/, 'section headers are not collapsible');
 assert.match(source, /collapsed === true\s*\?\s*null\s*:\s*h\(\s*'ul'/, 'a collapsed section must drop its task list');
@@ -298,6 +298,13 @@ React.useState = originalUseState;
 
 const english = registeredDictionaries.get('todo-ledger-panel:en');
 const chinese = registeredDictionaries.get('todo-ledger-panel:zh');
+assert.match(source, /chooseProject: 'Choose a project'/);
+assert.match(source, /switchProject: 'Switch project'/);
+assert.match(source, /'data-todo-ledger-project-switch': ''/);
+assert.match(source, /task\.progress\s*\?/);
+assert.match(source, /translate\('currentProgress'\)/);
+assert.match(source, /resizeByKeyboard/);
+assert.match(source, /aria-expanded': expanded/);
 assert.match(english.empty, /No active tasks/);
 assert.match(chinese.empty, /没有已登记的未完成任务/);
 assert.match(english.unbound, /session directory is not available/);

@@ -211,7 +211,9 @@ flowchart LR
 
 ## Choosing a ledger
 
-Automatic discovery checks the working directory first. It **never searches parents**. If there is no local ledger, it searches descendants breadth-first, up to four levels and 256 directories. It skips hidden directories, names starting with `_`, `node_modules`, `build`, `dist`, `vendor` and symbolic links. Each branch stops at the first ledger.
+Automatic discovery checks the working directory first. It **never searches parents**. If there is no local ledger, it searches descendants breadth-first, up to four levels and 256 directories. It skips hidden directories, names starting with `_`, `node_modules`, `build`, `dist` and `vendor`. Each branch stops at the first ledger.
+
+On Windows, discovery follows junctions and absolute drive-letter directory links, including projects outside the workspace. It uses resolved project paths and visits each target once to avoid cycles. A broken junction makes the scan incomplete. Links to the ledger folder itself are not followed automatically. On other platforms, discovery skips symbolic links.
 
 Only a complete scan with one match selects a child automatically. For multiple matches or an incomplete scan, choose the project explicitly. Every host tool accepts `root` relative to the session working directory or as an absolute path. For example, `todo_list { root: "api" }` selects the `api` project, not its ledger directory.
 
@@ -255,7 +257,30 @@ right sidebar's guide capsule (named after the plugin); it then renders as a sid
 - Ordering is fixed: `doing` first, then `todo`, `review`, `blocked`; an empty section still shows.
 - Polling runs only while the panel is visible
   (every 5 s), so a closed or backgrounded tab costs nothing.
-- The panel uses the session working directory, not host tool pins. If discovery cannot select a unique ledger, open the session in the intended project. If ledger files disagree, use `todo_doctor` to diagnose the mismatch.
+- The panel uses the session working directory, not host tool pins. It discovers the workspace's own ledger
+  and ledgers in its subprojects, following the same platform link rules and limits as automatic discovery.
+  Discovery stops at the first six ledgers and marks the result incomplete when it reaches that cap. A broken
+  link or unreadable directory also marks the result incomplete. If ledger files disagree, use `todo_doctor`
+  to diagnose the mismatch.
+
+### Project switcher and task progress
+
+- When more than one ledger is known, or the scan is incomplete, the panel shows a project switcher. A single
+  complete match stays automatic. Opening the switcher does not fetch or change the selection.
+- The picker groups the workspace ledger and subproject ledgers, shows active task counts per state, and marks
+  the current ledger. Project names are directory aliases; when two names match, each row also shows its
+  relative path. The full project path is available on hover and in the accessible name.
+- Selecting a project changes only what this panel shows for the current session. It does not change the
+  session working directory, the default root of Agent tools, ledger snapshots or turn-end auto-logging. The
+  selection is shared by the floating and sidebar panels on the current page, and reopening either panel keeps
+  it for that session. Reloading the page clears it; another session starts with its own automatic discovery
+  or selection.
+- The switcher and picker stay available while switching, loading, empty, read failures, inconsistent ledgers
+  and reports that a selected project disappeared. Cancel or Escape returns to the task view and its trigger
+  control. A picker opened without a prior selection can be cancelled to see the panel's status message and
+  reopen it from the switcher.
+- A task with valid progress has a collapsed progress control. Opening it shows only the latest accepted
+  progress text, without status, project or path metadata. Tasks without progress have no such control.
 
 Each row under `review` carries an **accept** action. Accepting a review task from the panel archives
 it through the same path as `todo_complete`, recording `[USER MANUAL ACTION]` as evidence and a timestamped
@@ -295,9 +320,9 @@ The panel talks to two host routes:
 
 | Route | Purpose |
 |---|---|
-| `/todo-ledger/projection?sessionId=<id>` | Ledger projection for that session's working directory |
-| `GET /todo-ledger/complete?slug=<slug>&sessionId=<id>` | Accept one `review` task |
-| `POST /todo-ledger/complete` | Archive or delete an active task using a confirmed JSON request bound to the session and expected status |
+| `/todo-ledger/projection?sessionId=<id>&project=<root>` | Ledger projection for that session's working directory, or for a selected discovered project |
+| `GET /todo-ledger/complete?slug=<slug>&sessionId=<id>&expectedRoot=<root>` | Accept one `review` task in the selected discovered project |
+| `POST /todo-ledger/complete` | Archive or delete an active task using a confirmed JSON request bound to the session, expected status and `expectedRoot` when selected |
 
 A host restart is required after installing or updating the host-side code; the panel itself is plain
 client JavaScript shipped by the package, so it needs no build step and appears after a page refresh.

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createProjectionHandler, projectionBody } from '../lib/bridge.js';
+import { completeBody, createProjectionHandler, projectionBody } from '../lib/bridge.js';
+import { cmdAdd, ensureLayout, layout, readState, readTask } from '../lib/store.js';
 
 const fixture = mkdtempSync(join(tmpdir(), 'todo-bridge-'));
 try {
@@ -86,5 +87,33 @@ try {
   assert.equal(closed, false);
 } finally {
   rmSync(fixture, { recursive: true, force: true });
+}
+
+const workspace = mkdtempSync(join(tmpdir(), 'todo-bridge-workspace-'));
+try {
+  const child = join(workspace, 'child');
+  ensureLayout(layout(workspace));
+  ensureLayout(layout(child));
+  cmdAdd(layout(workspace), { slug: 'workspace-review', status: 'review' });
+  cmdAdd(layout(child), { slug: 'child-review', status: 'review' });
+  const sessions = new Map([['session-1', { cwd: workspace }]]);
+  const selected = projectionBody(sessions, `sessionId=session-1&project=${encodeURIComponent(child)}`);
+  assert.equal(selected.kind, 'ready');
+  assert.equal(selected.root, child);
+  assert.equal(selected.projectSelection, child);
+  assert.deepEqual(selected.projects.map(({ root }) => root), [workspace, child]);
+  const invalidSelection = projectionBody(sessions, `sessionId=session-1&project=${encodeURIComponent(join(workspace, 'gone'))}`);
+  assert.equal(invalidSelection.selectionInvalid, true);
+  assert.equal(invalidSelection.projectSelection, null);
+  assert.equal(completeBody(sessions, { sessionId: 'session-1', slug: 'workspace-review' }).kind, 'absent');
+  assert.equal(completeBody(sessions, { sessionId: 'session-1', slug: 'workspace-review', expectedRoot: child }).kind, 'missing');
+  assert.equal(completeBody(sessions, { sessionId: 'session-1', slug: 'child-review', expectedRoot: child }).kind, 'completed');
+  assert.equal(readTask(layout(child), 'child-review'), null);
+  assert.equal(readTask(layout(workspace), 'workspace-review').meta.status, 'review');
+  assert.equal(readState(layout(workspace)).indexItems.some(({ slug }) => slug === 'workspace-review'), true);
+  assert.equal(completeBody(sessions, { sessionId: 'session-1', slug: 'workspace-review', expectedRoot: workspace }).kind, 'completed');
+  assert.equal(readTask(layout(workspace), 'workspace-review'), null);
+} finally {
+  rmSync(workspace, { recursive: true, force: true });
 }
 console.log('bridge: ok');

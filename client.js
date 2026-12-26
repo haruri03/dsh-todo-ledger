@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
         description: '当前目录的账本：进行中、待办、待复核、受阻',
         loading: '正在读取账本…',
         absent: '当前目录没有 .todo/、_todo/ 或 todo/ 账本',
-        ambiguous: '发现多个账本或搜索未完成，请在目标项目根目录打开会话。',
+        ambiguous: '未找到可选择的账本，或搜索未完成。请刷新重试。',
         inconsistent: '账本不一致：队列、索引与任务详情对不上',
         error: '读取账本失败',
         stale: '下面是上一次成功读取的结果，正在重试…',
@@ -64,13 +64,23 @@ window.__ModuleLoader__.load({
         expandSection: '展开这一组',
         collapseSection: '折叠这一组',
         jumpTo: '跳到',
+        chooseProject: '选择项目',
+        switchProject: '切换项目',
+        currentProgress: '当前进展',
+        ledgerCount: '{count} 个账本',
+        workspaceGroup: '工作区',
+        subprojectGroup: '子项目',
+        selectionLost: '所选项目已不可用，请重新选择。',
+        unknownCount: '数量未知',
+        currentProject: '当前项目',
+        incompleteSearch: '扫描未完成，已发现 {count} 个账本；部分项目可能未列出。',
       },
       en: {
         title: 'Todo ledger',
         description: "This directory's ledger: in progress, to do, awaiting review, blocked",
         loading: 'Reading the ledger…',
         absent: 'No .todo/, _todo/ or todo/ ledger in this directory',
-        ambiguous: 'Multiple ledgers or incomplete search. Open a session at the target project root.',
+        ambiguous: 'No selectable ledger was found, or the search is incomplete. Refresh to retry.',
         inconsistent: 'Ledger is inconsistent: queue, index and task files disagree',
         error: 'Could not read the ledger',
         stale: 'Showing the last successful read; retrying…',
@@ -108,19 +118,34 @@ window.__ModuleLoader__.load({
         expandSection: 'Expand this group',
         collapseSection: 'Collapse this group',
         jumpTo: 'Jump to',
+        chooseProject: 'Choose a project',
+        switchProject: 'Switch project',
+        currentProgress: 'Current progress',
+        ledgerCount: '{count} ledgers',
+        workspaceGroup: 'Workspace',
+        subprojectGroup: 'Subprojects',
+        selectionLost: 'The selected project is unavailable. Choose another.',
+        unknownCount: 'Count unavailable',
+        currentProject: 'Current project',
+        incompleteSearch: 'Scan incomplete: {count} ledgers found; some projects may be missing.',
       },
     };
     let localeService = null;
     let localeTranslate = null;
 
-    function translate(key) {
+    function translate(key, values) {
+      let value;
       if (typeof localeTranslate === 'function') {
         try {
-          const value = localeTranslate(key);
-          if (typeof value === 'string' && value !== key) return value;
+          const translated = localeTranslate(key);
+          if (typeof translated === 'string' && translated !== key) value = translated;
         } catch {}
       }
-      return MESSAGES.en[key] ?? key;
+      if (value === undefined) value = MESSAGES.en[key] ?? key;
+      if (values && typeof value === 'string') {
+        for (const [name, replacement] of Object.entries(values)) value = value.replaceAll(`{${name}}`, String(replacement));
+      }
+      return value;
     }
 
     function useLocaleRevision() {
@@ -131,18 +156,60 @@ window.__ModuleLoader__.load({
       }, []);
     }
 
-    async function load(sessionId, signal) {
-      const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
+    async function load(sessionId, projectRoot, signal) {
+      const params = new URLSearchParams();
+      if (sessionId) params.set('sessionId', sessionId);
+      if (projectRoot) params.set('project', projectRoot);
+      const query = params.size > 0 ? `?${params.toString()}` : '';
       const response = await fetch(`${ROUTE}${query}`, { signal, headers: { accept: 'application/json' } });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.json();
+    }
+
+    function relativeProjectPath(root, cwd) {
+      if (typeof root !== 'string' || typeof cwd !== 'string') return '';
+      const normalize = value => value.replaceAll('\\', '/').replace(/\/+$/, '');
+      const target = normalize(root);
+      const base = normalize(cwd);
+      if (target.toLowerCase() === base.toLowerCase()) return '.';
+      if (target.toLowerCase().startsWith(`${base.toLowerCase()}/`)) return target.slice(base.length + 1);
+      return target;
+    }
+
+    function projectCountText(project) {
+      const counts = project?.counts;
+      if (!counts) return translate('unknownCount');
+      const parts = ORDER.filter(status => (counts[status] ?? 0) > 0).map(status => `${translate(status)} ${counts[status]}`);
+      return parts.length > 0 ? parts.join(' · ') : '0';
+    }
+
+    const sharedSelections = {};
+    const selectionListeners = new Set();
+
+    function getSharedSelection(sessionId) {
+      return sessionId && Object.hasOwn(sharedSelections, sessionId) ? sharedSelections[sessionId] : null;
+    }
+
+    function setSharedSelection(sessionId, root) {
+      if (!sessionId) return;
+      const current = getSharedSelection(sessionId);
+      const next = root ?? null;
+      if (current === next) return;
+      if (next === null) delete sharedSelections[sessionId];
+      else sharedSelections[sessionId] = next;
+      for (const listener of [...selectionListeners]) listener();
+    }
+
+    function subscribeSelections(listener) {
+      selectionListeners.add(listener);
+      return () => selectionListeners.delete(listener);
     }
 
     const styles = {
       shell: { display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px 12px', minHeight: 0, minWidth: 0, flex: '1 1 auto', fontSize: '12px', color: 'var(--dsw-alias-label-primary)' },
       header: { display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 },
       counts: { display: 'flex', gap: '6px', flexWrap: 'wrap', flexShrink: 0, fontVariantNumeric: 'tabular-nums' },
-      chip: { padding: '1px 6px', borderRadius: '999px', background: 'var(--dsw-alias-bg-layer-2)', border: '1px solid var(--dsw-alias-border-l1)' },
+      chip: { padding: '1px 6px', borderRadius: '999px', background: 'var(--dsw-alias-bg-layer-2)', border: '1px solid var(--dsw-alias-border-l1)', cursor: 'pointer' },
       body: { display: 'flex', flexDirection: 'column', gap: '10px', flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain', scrollbarGutter: 'stable', paddingRight: 4 },
       sectionTitle: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', textTransform: 'uppercase', letterSpacing: '.04em', fontSize: '10px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary)' },
       sectionToggle: { width: '100%', background: 'transparent', border: 0, padding: 0, font: 'inherit', cursor: 'pointer', textAlign: 'left' },
@@ -158,6 +225,14 @@ window.__ModuleLoader__.load({
       reason: { minWidth: 0, padding: '4px', font: 'inherit', color: 'inherit', borderRadius: 4, background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l1)' },
       accept: { background: 'transparent', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '999px', padding: '0 8px', font: 'inherit', fontSize: '10px', cursor: 'pointer' },
       slug: { color: 'var(--dsw-alias-label-secondary)', fontSize: '10px', fontFamily: 'var(--dsw-alias-font-mono, ui-monospace, monospace)' },
+      projectPicker: { display: 'flex', flexDirection: 'column', gap: '4px' },
+      projectControl: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: '4px', color: 'inherit', cursor: 'pointer', textAlign: 'left', font: 'inherit', boxSizing: 'border-box' },
+      projectName: { minWidth: 0, overflowWrap: 'anywhere' },
+      projectMeta: { color: 'var(--dsw-alias-label-secondary)', fontSize: '10px' },
+      groupLabel: { color: 'var(--dsw-alias-label-secondary)', fontSize: '10px', fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase' },
+      projectCounts: { flexShrink: 0, textAlign: 'right' },
+      progressButton: { border: 0, background: 'transparent', color: 'inherit', font: 'inherit', padding: 0, textAlign: 'left', cursor: 'pointer', width: '100%' },
+      progress: { marginTop: '4px', paddingBlock: '4px', borderTop: '1px solid var(--dsw-alias-border-l1)', color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' },
       note: { color: 'var(--dsw-alias-label-secondary)', padding: '6px 0', flexShrink: 0 },
       footer: { display: 'flex', justifyContent: 'space-between', gap: '8px', color: 'var(--dsw-alias-label-secondary)', fontSize: '10px', flexShrink: 0, paddingRight: 16 },
       path: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: 'rtl', textAlign: 'left' },
@@ -260,8 +335,8 @@ window.__ModuleLoader__.load({
     const RETRY_START_MS = 1000;
     const RETRY_MAX_MS = 10000;
 
-    function getLedgerResource(sessionId) {
-      const key = typeof sessionId === 'string' ? sessionId : '';
+    function getLedgerResource(sessionId, projectRoot) {
+      const key = typeof sessionId === 'string' ? JSON.stringify([sessionId, projectRoot ?? null]) : '';
       const existing = ledgerResources.get(key);
       if (existing) return existing;
 
@@ -314,7 +389,7 @@ window.__ModuleLoader__.load({
         const controller = new AbortController();
         resource.controller = controller;
         try {
-          const data = await load(resource.sessionId, controller.signal);
+          const data = await load(resource.sessionId, projectRoot, controller.signal);
           if (!resource.disposed && resource.requestToken === token) {
             resource.retryDelay = RETRY_START_MS;
             clearRetry();
@@ -388,8 +463,8 @@ window.__ModuleLoader__.load({
       return resource;
     }
 
-    function useLedger(sessionId) {
-      const resource = React.useMemo(() => getLedgerResource(sessionId), [sessionId]);
+    function useLedger(sessionId, projectRoot) {
+      const resource = React.useMemo(() => getLedgerResource(sessionId, projectRoot), [sessionId, projectRoot]);
       const [, setState] = React.useState(resource.state);
       const refresh = React.useCallback(() => resource.refresh(), [resource]);
       const afterWrite = React.useCallback(() => ledgerResources.get(resource.key)?.refresh(true), [resource]);
@@ -422,11 +497,14 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState(null);
       const [saving, setSaving] = React.useState(false);
       const busy = React.useRef(false);
+      const triggerRef = React.useRef(null);
+      const confirmationRef = React.useRef(null);
       const deleting = action === 'delete';
       const cancel = () => {
         setAction(null);
         setReason('');
         setError(null);
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => triggerRef.current?.focus?.());
       };
       const submit = async () => {
         if (!sessionId || !action || busy.current || accepting) return;
@@ -443,6 +521,7 @@ window.__ModuleLoader__.load({
           if (!response.ok || result?.ok !== true) {
             const kind = result?.kind;
             setError(kind === 'stale' ? 'changed' : ['invalid', 'missing', 'absent', 'unbound'].includes(kind) ? kind : 'retry');
+            if (['stale', 'missing', 'absent'].includes(kind)) afterWrite();
             return;
           }
           cancel();
@@ -456,13 +535,14 @@ window.__ModuleLoader__.load({
       };
       const button = (key, onClick, color = 'inherit', disabled = false) => h('button', {
         type: 'button', onClick, disabled: disabled || saving || accepting || !sessionId,
+        ref: ['archive', 'delete', 'accept', 'accepting'].includes(key) ? triggerRef : undefined,
         style: { ...styles.accept, color, opacity: disabled || saving || accepting ? 0.6 : 1 },
       }, translate(key));
       if (!action) return h('span', { style: styles.buttons },
         task.status === 'review' ? button(accepting ? 'accepting' : 'accept', () => onAccept(task.slug), TONE.accept) : null,
         button('archive', () => setAction('archive')),
         button('delete', () => setAction('delete'), TONE.error));
-      return h('span', { style: { display: 'flex', flexDirection: 'column', gap: 5, width: '100%', paddingBlock: 4 } },
+      return h('span', { ref: confirmationRef, role: 'alertdialog', 'aria-label': translate(deleting ? 'confirmDelete' : 'confirmArchive'), 'aria-live': 'polite', style: { display: 'flex', flexDirection: 'column', gap: 5, width: '100%', paddingBlock: 4 } },
         h('span', { style: { color: deleting ? TONE.error : 'inherit' } }, translate(deleting ? 'deleteHint' : 'archiveHint')),
         h('input', {
           type: 'text', style: styles.reason, autoFocus: true, disabled: saving,
@@ -479,7 +559,7 @@ window.__ModuleLoader__.load({
           button(saving ? 'saving' : deleting ? 'confirmDelete' : 'confirmArchive', submit, deleting ? TONE.error : 'inherit')));
     }
 
-    function Section({ status, tasks, sessionId, root, afterWrite, onAccept, pending, collapsed, onToggle, headerRef }) {
+    function Section({ status, tasks, sessionId, root, afterWrite, onAccept, pending, collapsed, onToggle, expandedTasks, onToggleTask, headerRef }) {
       if (tasks.length === 0) return null;
       const tone = TONE[status] ?? TONE.todo;
       return h(
@@ -506,26 +586,32 @@ window.__ModuleLoader__.load({
           : h(
               'ul',
               { id: `todo-ledger-list-${status}`, style: styles.list },
-              tasks.map((task) =>
-                h(
+              tasks.map((task) => {
+                const taskKey = JSON.stringify([sessionId, root, task.slug]);
+                const expanded = expandedTasks[taskKey] === true;
+                return h(
                   'li',
-                  {
-                    key: task.slug,
-                    style: { ...styles.item, borderLeft: `2px solid ${tone}` },
-                    title: `${task.description} · ${task.slug}`,
-                  },
-                  h('span', { style: styles.itemTitle }, task.description),
-                  h(
-                    'span',
-                    { style: styles.itemMeta },
+                  { key: task.slug, style: { ...styles.item, borderLeft: `2px solid ${tone}` }, title: `${task.description} · ${task.slug}` },
+                  task.progress
+                    ? h('button', {
+                        type: 'button',
+                        style: styles.progressButton,
+                        'aria-expanded': expanded,
+                        'aria-controls': `todo-ledger-progress-${task.slug}`,
+                        onClick: () => onToggleTask(task.slug),
+                      }, h('span', { style: { ...styles.itemTitle, display: 'block' } }, `${expanded ? '▾' : '▸'} ${task.description}`))
+                    : h('span', { style: styles.itemTitle }, task.description),
+                  h('span', { style: styles.itemMeta },
                     h('span', { style: styles.slug }, task.slug),
                     h(TaskActions, {
                       key: JSON.stringify([sessionId, root, task.slug, status]),
-                      task, sessionId, root, onAccept, accepting: pending[task.slug] === true, afterWrite,
-                    }),
-                  ),
-                ),
-              ),
+                      task, sessionId, root, onAccept, accepting: pending[taskKey] === true, afterWrite,
+                    })),
+                  expanded && task.progress
+                    ? h('div', { id: `todo-ledger-progress-${task.slug}`, style: styles.progress }, h('div', { style: styles.sectionTitle }, translate('currentProgress')), task.progress)
+                    : null,
+                );
+              }),
             ),
       );
     }
@@ -534,146 +620,285 @@ window.__ModuleLoader__.load({
       useLocaleRevision();
       const [pending, setPending] = React.useState({});
       const [collapsed, setCollapsed] = React.useState({});
-      const [actionError, setActionError] = React.useState(null);
+      const [expandedTasks, setExpandedTasks] = React.useState({});
+      const [, setSelectionRevision] = React.useState(0);
+      const [pickerOpen, setPickerOpen] = React.useState({});
+      const [selectionNotices, setSelectionNotices] = React.useState({});
+      const [panelErrors, setPanelErrors] = React.useState({});
       const bodyRef = React.useRef(null);
+      const switchRef = React.useRef(null);
+      const emptySwitchRef = React.useRef(null);
+      const pickerTriggerRef = React.useRef(null);
+      const savedScrollRef = React.useRef(null);
       const headerRefs = React.useRef({});
+      const lastDiscoveryRef = React.useRef({ sessionId: null, projects: [], cwd: undefined, incomplete: false });
       const sessionId = typeof props?.sessionId === 'string' ? props.sessionId : undefined;
-      const { state, refresh, afterWrite } = useLedger(sessionId);
-      const data = state.phase === 'ready' ? state.data : null;
+      const selectedProject = getSharedSelection(sessionId);
+
+      React.useEffect(() => subscribeSelections(() => setSelectionRevision((value) => value + 1)), []);
+
+      const { state, refresh, afterWrite } = useLedger(sessionId, selectedProject ?? undefined);
+      const data = state.data ?? null;
       const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
       const counts = data?.counts ?? {};
+      const projectChoices = Array.isArray(data?.projectChoices) ? data.projectChoices : Array.isArray(data?.projects) ? data.projects : [];
 
+      const cached = lastDiscoveryRef.current.sessionId === (sessionId ?? null) ? lastDiscoveryRef.current : null;
+      const hasDiscovery = data !== null && (Array.isArray(data?.projectChoices) || Array.isArray(data?.projects));
+      const knownProjects = hasDiscovery ? projectChoices : (cached?.projects ?? []);
+      const knownCwd = data?.cwd ?? cached?.cwd;
+      const incomplete = hasDiscovery ? data.incomplete === true : cached?.incomplete === true;
+      const activeRoot = selectedProject ?? data?.projectSelection ?? data?.root ?? undefined;
+      const displayRoot = data?.root ?? activeRoot;
+      const currentProject = knownProjects.find((project) => project.root === activeRoot);
+      const pickerAuto = data?.kind === 'ambiguous' && knownProjects.length > 0 && !displayRoot;
+      const pickerState = sessionId ? pickerOpen[sessionId] : undefined;
+      const pickerVisible = pickerState === true || (pickerState !== false && (pickerAuto || data?.selectionInvalid === true));
+      const showSwitcher = knownProjects.length > 1 || incomplete || data?.selectionInvalid === true || pickerVisible;
+      const errorKey = JSON.stringify([sessionId ?? '', displayRoot ?? null]);
+      const actionError = sessionId ? panelErrors[errorKey] ?? null : null;
+
+      React.useEffect(() => {
+        if (!sessionId || !data?.selectionInvalid) return;
+        if (selectedProject !== null) setSharedSelection(sessionId, null);
+        setPickerOpen((current) => (current[sessionId] === true ? current : { ...current, [sessionId]: true }));
+        setSelectionNotices((current) => (current[sessionId] === true ? current : { ...current, [sessionId]: true }));
+      }, [sessionId, data?.selectionInvalid, selectedProject]);
+
+      React.useEffect(() => {
+        if (!data || (data.cwd === undefined && projectChoices.length === 0)) return;
+        lastDiscoveryRef.current = {
+          sessionId: sessionId ?? null,
+          projects: projectChoices,
+          cwd: data.cwd,
+          incomplete: data.incomplete === true,
+        };
+      }, [sessionId, data, projectChoices.length]);
+
+      const sectionKey = (status) => JSON.stringify([sessionId ?? '', displayRoot ?? '', 'section', status]);
       const toggleSection = (status) => {
-        setCollapsed((current) => ({ ...current, [status]: current[status] !== true }));
+        const key = sectionKey(status);
+        setCollapsed((current) => ({ ...current, [key]: current[key] !== true }));
       };
-
+      const toggleTask = (slug) => {
+        const key = JSON.stringify([sessionId, displayRoot, slug]);
+        setExpandedTasks((current) => ({ ...current, [key]: current[key] !== true }));
+      };
+      const runFrame = (callback) => {
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(callback);
+        else callback();
+      };
       const jumpToSection = (status) => {
+        const key = sectionKey(status);
         const scroll = () => {
           const scroller = bodyRef.current;
           const header = headerRefs.current[status];
           if (!scroller || !header) return;
           scroller.scrollTop += header.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
         };
-        setCollapsed((current) => (current[status] === true ? { ...current, [status]: false } : current));
-        if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(scroll);
-        else scroll();
+        setCollapsed((current) => (current[key] === true ? { ...current, [key]: false } : current));
+        runFrame(scroll);
       };
 
-      const accept = React.useCallback(
-        async (slug) => {
-          setActionError(null);
-          setPending((current) => ({ ...current, [slug]: true }));
-          try {
-            const query = new URLSearchParams({ slug });
-            if (data?.root) query.set('expectedRoot', data.root);
-            if (sessionId) query.set('sessionId', sessionId);
-            const response = await fetch(`${ROUTE.replace('projection', 'complete')}?${query.toString()}`, {
-              headers: { accept: 'application/json' },
-            });
-            const body = await response.json().catch(() => ({}));
-            if (!response.ok || body.ok !== true) throw new Error(body.message ?? `HTTP ${response.status}`);
-            refresh();
-          } catch (error) {
-            setActionError(`${translate('acceptFailed')}: ${error?.message ?? error}`);
-          } finally {
-            setPending((current) => {
-              const next = { ...current };
-              delete next[slug];
-              return next;
-            });
+      const accept = React.useCallback(async (slug) => {
+        if (!sessionId || !displayRoot) return;
+        const projectRoot = displayRoot;
+        const pendingKey = JSON.stringify([sessionId, projectRoot, slug]);
+        const targetErrorKey = JSON.stringify([sessionId, projectRoot]);
+        setPanelErrors((current) => ({ ...current, [targetErrorKey]: null }));
+        setPending((current) => ({ ...current, [pendingKey]: true }));
+        try {
+          const query = new URLSearchParams({ slug });
+          query.set('expectedRoot', projectRoot);
+          query.set('sessionId', sessionId);
+          const response = await fetch(`${ROUTE.replace('projection', 'complete')}?${query.toString()}`, { headers: { accept: 'application/json' } });
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok || body.ok !== true) {
+            const failure = body.kind === 'stale' ? 'changed' : ['invalid', 'missing', 'absent', 'unbound'].includes(body.kind) ? body.kind : body.message ?? `HTTP ${response.status}`;
+            setPanelErrors((current) => ({ ...current, [targetErrorKey]: `${translate('acceptFailed')}: ${translate(failure)}` }));
+            if (['stale', 'missing', 'absent', 'invalid'].includes(body.kind)) refresh();
+            return;
           }
-        },
-        [sessionId, refresh, data?.root],
-      );
-
-      const note = React.useMemo(() => {
-        if (state.phase === 'loading') return translate('loading');
-        if (state.phase === 'error') {
-          if (state.stale !== true || data === null) return `${translate('error')}: ${state.message}`;
+          refresh();
+        } catch (error) {
+          setPanelErrors((current) => ({ ...current, [targetErrorKey]: `${translate('acceptFailed')}: ${error?.message ?? error}` }));
+        } finally {
+          setPending((current) => {
+            if (!Object.hasOwn(current, pendingKey)) return current;
+            const next = { ...current };
+            delete next[pendingKey];
+            return next;
+          });
         }
-        if (data === null) return translate('error');
-        if (data.kind === 'absent') return translate('absent');
-        if (data.kind === 'ambiguous') return [translate('ambiguous'), ...(data.candidates ?? [])].join(' · ');
-        if (data.kind === 'inconsistent') return translate('inconsistent');
-        if (data.kind === 'no-session') return translate('noSession');
-        if (data.kind === 'unbound') return translate('unbound');
-        if (data.kind === 'error') return `${translate('error')}: ${data.message ?? ''}`;
-        if (tasks.length === 0) return translate('empty');
-        return null;
-      }, [state, data, tasks.length]);
+      }, [sessionId, displayRoot, refresh]);
 
-      return h(
-        'div',
-        { style: styles.shell, 'data-todo-ledger-panel': '' },
-        h(
-          'div',
-          { style: styles.header },
-          h(
-            'div',
-            { style: styles.counts },
-            ORDER.filter((status) => (counts[status] ?? 0) > 0).map((status) =>
-              h(
-                'span',
-                {
-                  key: status,
-                  style: {
-                    ...styles.chip,
-                    color: TONE[status] ?? TONE.todo,
-                    cursor: 'pointer',
-                    font: 'inherit',
-                    fontSize: '12px',
-                  },
-                  title: `${translate('jumpTo')} ${translate(status)}`,
-                  'aria-label': `${translate('jumpTo')} ${translate(status)}`,
-                  'data-todo-ledger-chip': status,
-                  onClick: () => jumpToSection(status),
+      const openPicker = (triggerRef) => {
+        if (!sessionId) return;
+        if (bodyRef.current) savedScrollRef.current = bodyRef.current.scrollTop;
+        pickerTriggerRef.current = triggerRef?.current ?? switchRef.current;
+        setPickerOpen((current) => ({ ...current, [sessionId]: true }));
+      };
+      const closePicker = () => {
+        if (!sessionId) return;
+        setPickerOpen((current) => ({ ...current, [sessionId]: false }));
+        setSelectionNotices((current) => (current[sessionId] ? { ...current, [sessionId]: false } : current));
+        runFrame(() => {
+          if (bodyRef.current && savedScrollRef.current !== null) bodyRef.current.scrollTop = savedScrollRef.current;
+          (pickerTriggerRef.current ?? switchRef.current)?.focus?.();
+        });
+      };
+      const togglePicker = () => {
+        if (!sessionId) return;
+        if (pickerVisible) closePicker();
+        else openPicker(switchRef);
+      };
+      const selectProject = (root) => {
+        if (!sessionId || typeof root !== 'string') return;
+        if (root === activeRoot && !data?.selectionInvalid && data?.kind !== 'ambiguous') {
+          closePicker();
+          return;
+        }
+        setSharedSelection(sessionId, root);
+        setPickerOpen((current) => ({ ...current, [sessionId]: false }));
+        setSelectionNotices((current) => (current[sessionId] ? { ...current, [sessionId]: false } : current));
+        setPending({});
+        setExpandedTasks({});
+        setCollapsed({});
+        setPanelErrors({});
+        pickerTriggerRef.current = null;
+        savedScrollRef.current = 0;
+        runFrame(() => {
+          if (bodyRef.current) bodyRef.current.scrollTop = 0;
+          switchRef.current?.focus?.();
+        });
+      };
+      const handleKeyDown = (event) => {
+        if (!pickerVisible || event.key !== 'Escape' || event.nativeEvent?.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closePicker();
+      };
+
+      let note = null;
+      if (state.phase === 'loading' && data === null) note = translate('loading');
+      else if (state.phase === 'error' && (state.stale !== true || data === null)) note = `${translate('error')}: ${state.message}`;
+      else if (data === null) note = translate('error');
+      else if (data.kind === 'absent') note = translate('absent');
+      else if (data.kind === 'ambiguous') {
+        if (!pickerVisible) note = knownProjects.length > 0 ? translate('chooseProject') : translate('ambiguous');
+      } else if (data.kind === 'inconsistent') note = translate('inconsistent');
+      else if (data.kind === 'no-session') note = translate('noSession');
+      else if (data.kind === 'unbound') note = translate('unbound');
+      else if (data.kind === 'error') note = `${translate('error')}: ${data.message ?? ''}`;
+      else if (data.kind === 'ready' && tasks.length === 0 && !pickerVisible) note = translate('empty');
+      const emptyState = !pickerVisible && data?.kind === 'ready' && tasks.length === 0 && data !== null;
+      const errorNote = state.phase === 'error' || data?.kind === 'error' || data?.kind === 'inconsistent';
+
+      const renderProject = (project) => {
+        const name = project.name || project.root || '';
+        const isCurrent = project.root === activeRoot;
+        const normalized = String(name).toLocaleLowerCase();
+        const duplicateName = knownProjects.filter((other) => String(other.name || other.root || '').toLocaleLowerCase() === normalized).length > 1;
+        const relative = duplicateName ? relativeProjectPath(project.root, knownCwd) : '';
+        const countText = projectCountText(project);
+        const aria = [name, relative, countText, project.root, isCurrent ? translate('currentProject') : null].filter(Boolean).join(', ');
+        return h('button', {
+          type: 'button',
+          key: project.root,
+          style: { ...styles.item, ...styles.projectControl, fontWeight: isCurrent ? 600 : undefined },
+          title: project.root,
+          'aria-label': aria,
+          'aria-current': isCurrent ? 'true' : undefined,
+          'data-todo-ledger-project': project.root,
+          onClick: () => selectProject(project.root),
+        },
+        h('span', { style: { ...styles.projectName, flex: '1 1 auto' } },
+          h('span', { style: { display: 'block' } }, `${isCurrent ? '✓ ' : ''}${name}`),
+          duplicateName && relative ? h('span', { style: { ...styles.projectMeta, display: 'block' } }, relative) : null),
+        h('span', { style: { ...styles.projectMeta, ...styles.projectCounts } }, countText));
+      };
+      const renderGroup = (key, label, items) => items.length === 0 ? null : h('div', { key, style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+        h('span', { style: styles.groupLabel }, label),
+        ...items.map(renderProject));
+      const picker = h('div', { id: 'todo-ledger-project-picker', role: 'group', 'aria-label': translate('chooseProject'), style: styles.projectPicker },
+        h('div', { style: styles.sectionTitle },
+          h('span', null, translate('chooseProject')),
+          h('button', { type: 'button', style: styles.action, onClick: closePicker, 'data-todo-ledger-project-cancel': '' }, translate('cancel'))),
+        renderGroup('workspace-projects', translate('workspaceGroup'), knownProjects.filter((project) => project.root === knownCwd)),
+        renderGroup('subproject-projects', translate('subprojectGroup'), knownProjects.filter((project) => project.root !== knownCwd)),
+        knownProjects.length === 0 ? h('span', { key: 'no-projects', style: styles.note }, translate('ambiguous')) : null);
+
+      const switcher = showSwitcher
+        ? h('button', {
+            ref: switchRef,
+            type: 'button',
+            style: { ...styles.item, ...styles.projectControl },
+            'aria-expanded': pickerVisible,
+            'aria-controls': 'todo-ledger-project-picker',
+            'data-todo-ledger-project-switch': '',
+            title: currentProject?.root ?? displayRoot ?? '',
+            onClick: togglePicker,
+          },
+          h('span', { style: { ...styles.projectName, flex: '1 1 auto' } }, currentProject?.name ?? translate('chooseProject')),
+          h('span', { style: { ...styles.projectMeta, flexShrink: 0 } }, `· ${translate('ledgerCount', { count: knownProjects.length })} ${pickerVisible ? '▴' : '▾'}`))
+        : null;
+      const countChips = ORDER.filter((status) => (counts[status] ?? 0) > 0).map((status) => h('button', {
+        type: 'button',
+        key: status,
+        style: { ...styles.chip, color: TONE[status] ?? TONE.todo, cursor: 'pointer', font: 'inherit', fontSize: '12px' },
+        title: `${translate('jumpTo')} ${translate(status)}`,
+        'aria-label': `${translate('jumpTo')} ${translate(status)}`,
+        'data-todo-ledger-chip': status,
+        onClick: () => jumpToSection(status),
+      }, `${translate(status)} ${counts[status]}`));
+      const staleBanner = state.phase === 'error' && data !== null
+        ? h('div', { style: { ...styles.note, color: TONE.error }, 'data-todo-ledger-stale': '' }, translate('stale'))
+        : null;
+      const selectionNotice = Boolean(sessionId && (selectionNotices[sessionId] === true || data?.selectionInvalid === true));
+      const selectionBanner = selectionNotice
+        ? h('div', { style: styles.note, role: 'status', 'data-todo-ledger-selection-lost': '' }, translate('selectionLost'))
+        : null;
+      const incompleteNotice = incomplete
+        ? h('div', { style: styles.note, role: 'status', 'data-todo-ledger-incomplete': '' }, translate('incompleteSearch', { count: knownProjects.length }))
+        : null;
+      const body = h('div', { ref: bodyRef, style: styles.body },
+        pickerVisible
+          ? picker
+          : note === null
+            ? ORDER.map((status) => h(Section, {
+                key: status,
+                status,
+                tasks: tasks.filter((task) => task.status === status),
+                sessionId,
+                root: displayRoot,
+                afterWrite,
+                onAccept: accept,
+                pending,
+                collapsed: collapsed[sectionKey(status)] === true,
+                onToggle: toggleSection,
+                expandedTasks,
+                onToggleTask: toggleTask,
+                headerRef: (node) => {
+                  headerRefs.current[status] = node;
                 },
-                `${translate(status)} ${counts[status]}`,
-              ),
-            ),
-          ),
-        ),
-        state.phase === 'error' && data !== null
-          ? h('div', { style: { ...styles.note, color: TONE.error }, 'data-todo-ledger-stale': '' }, translate('stale'))
-          : null,
-        note === null
-          ? h(
-              'div',
-              { ref: bodyRef, style: styles.body },
-              ORDER.map((status) =>
-                h(Section, {
-                  key: status,
-                  status,
-                  tasks: tasks.filter((task) => task.status === status),
-                  sessionId, root: data.root, afterWrite,
-                  onAccept: accept,
-                  pending,
-                  collapsed: collapsed[status] === true,
-                  onToggle: toggleSection,
-                  headerRef: (node) => {
-                    headerRefs.current[status] = node;
-                  },
-                }),
-              ),
-            )
-          : h(
-              'div',
-              {
-                style:
-                  state.phase === 'error' || data?.kind === 'error' || data?.kind === 'inconsistent'
-                    ? { ...styles.note, color: TONE.error }
-                    : styles.note,
-              },
-              note,
-            ),
-        actionError === null ? null : h('div', { style: styles.note }, actionError),
-        h(
-          'div',
-          { style: styles.footer },
-          h('span', { style: styles.path, title: data?.root ?? '' }, data?.root ?? ''),
-          h('button', { type: 'button', style: styles.action, onClick: refresh }, translate('refresh')),
-        ),
-      );
+              }))
+            : h('div', { style: errorNote ? { ...styles.note, color: TONE.error } : styles.note, 'data-todo-ledger-empty': emptyState ? '' : undefined },
+                note,
+                emptyState ? h('span', { style: { display: 'inline-flex', gap: '8px', marginLeft: '8px' } },
+                  showSwitcher ? h('button', { ref: emptySwitchRef, type: 'button', style: styles.action, onClick: () => openPicker(emptySwitchRef), 'data-todo-ledger-empty-switch': '' }, translate('switchProject')) : null,
+                  h('button', { type: 'button', style: styles.action, onClick: () => refresh() }, translate('refresh'))) : null));
+
+      return h('div', { style: styles.shell, 'data-todo-ledger-panel': '', onKeyDown: handleKeyDown },
+        switcher,
+        !pickerVisible && countChips.length > 0 ? h('div', { style: styles.header }, h('div', { style: styles.counts }, countChips)) : null,
+        staleBanner,
+        selectionBanner,
+        incompleteNotice,
+        body,
+        actionError === null ? null : h('div', { style: { ...styles.note, color: TONE.error }, role: 'alert' }, actionError),
+        h('div', { style: styles.footer },
+          h('span', { style: styles.path, title: displayRoot ?? data?.cwd ?? '' }, displayRoot ?? data?.cwd ?? ''),
+          h('button', { type: 'button', style: styles.action, onClick: () => refresh() }, translate('refresh'))));
     }
 
     function ComposerLauncher({ sessionId }) {
@@ -766,6 +991,16 @@ window.__ModuleLoader__.load({
         resizeRef.current = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, width: layoutRef.current.width, height: layoutRef.current.height };
         event.preventDefault();
       };
+      const resizeByKeyboard = (event) => {
+        const deltas = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] };
+        const delta = deltas[event.key];
+        if (!delta) return;
+        event.preventDefault();
+        const next = clampLayout({ ...layoutRef.current, width: layoutRef.current.width + delta[0], height: layoutRef.current.height + delta[1] });
+        layoutRef.current = next;
+        setLayout(next);
+        saveLayout(next);
+      };
       return h('div', {
         'data-todo-ledger-overlay': '',
         style: { position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 80 },
@@ -789,9 +1024,12 @@ window.__ModuleLoader__.load({
         style: { border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 18 },
       }, '×')), h('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, h(Panel, { key: request.token, sessionId: foreground })), h('div', {
         role: 'separator',
+        tabIndex: 0,
+        'aria-orientation': 'horizontal',
         'aria-label': translate('resize'),
         title: translate('resize'),
         'data-todo-ledger-resize': '',
+        onKeyDown: resizeByKeyboard,
         onPointerDown: startResize,
         style: { position: 'absolute', right: 0, bottom: 0, width: 16, height: 16, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end', padding: 3, cursor: 'nwse-resize', touchAction: 'none', color: 'var(--dsw-alias-label-secondary)', opacity: 0.6 },
       }, h('svg', { width: 10, height: 10, viewBox: '0 0 10 10', 'aria-hidden': 'true' },
