@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
+### Added
+
+- Switch between the workspace ledger and subproject ledgers in the sidebar or floating panel. The picker shows active task counts by status and marks the current project. Both panels share your selection for the session until you reload the page. Switching does not change the session directory or the default ledger for agent tools.
+- Expand a task to read its latest progress entry. Tasks without progress have no expand button.
+- On Windows, discovery follows project junctions and absolute drive-letter directory links. It lists each target once and uses the workspace alias in the picker.
+
+### Fixed
+
+- You can switch projects even when the current ledger is empty, loading or unreadable. Press Escape or select Cancel to return without changing projects.
+- If a selected project disappears, the panel prompts you to choose again. Accept, Archive and Delete reject a target that is no longer in the discovered set instead of writing to another ledger.
+
 ## [0.6.0] - 2026-12-15
 
 ### Changed
