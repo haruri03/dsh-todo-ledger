@@ -1,6 +1,6 @@
 {
   "name": "dsh-todo-ledger",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "todo-ledger for DeepSeek Harness: resident prompt section plus native tools that keep authoritative task state and cross-session context in the repo's ledger directory — `.todo/` by default, `_todo/` and `todo/` still supported.",
   "type": "module",
   "license": "MIT",
@@ -53,7 +53,7 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.1.0-0 <0.3.0-0 || ^0.3.0-rc.2"
+    "dsh": ">=0.1.0-0 <0.3.0-0 || ^0.3.0-rc.2 || ^0.4.0-rc.2"
   },
   "repository": {
     "type": "git",

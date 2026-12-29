@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-30
+
+### Changed
+
+- Support DSH 0.4 releases. The package now accepts `^0.4.0-rc.2` in `engines.dsh`; existing 0.1–0.3 ranges are unchanged.
+
 ## [0.7.0] - 2026-12-26
 
 ### Added
